@@ -1,0 +1,125 @@
+
+name: EKO AI CARTOON FACTORY
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_urls:
+        description: JSON array of direct image URLs
+        required: true
+        type: string
+      duration:
+        description: Duration per image in seconds
+        required: true
+        default: "3"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download and render
+        env:
+          IMAGE_URLS: ${{ inputs.image_urls }}
+          DURATION: ${{ inputs.duration }}
+        run: |
+          python - <<'PY'
+          import os, json, urllib.request
+          from pathlib import Path
+          from urllib.parse import urlparse
+          import subprocess
+
+          urls = json.loads(os.environ["IMAGE_URLS"])
+          duration = float(os.environ["DURATION"])
+
+          if not isinstance(urls, list) or not 1 <= len(urls) <= 10:
+              raise ValueError("Use 1-10 image URLs")
+
+          if not 1 <= duration <= 30:
+              raise ValueError("Invalid duration")
+
+          folder = Path("images")
+          folder.mkdir(exist_ok=True)
+          clips = []
+
+          for i, url in enumerate(urls):
+              if not url.startswith("https://"):
+                  raise ValueError("HTTPS URLs only")
+
+              request = urllib.request.Request(
+                  url, headers={"User-Agent": "EKO-Renderer"}
+              )
+
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  data = response.read(15 * 1024 * 1024 + 1)
+                  content_type = response.headers.get(
+                      "Content-Type", ""
+                  ).split(";")[0].lower()
+
+              if len(data) > 15 * 1024 * 1024:
+                  raise ValueError("Image exceeds 15 MB")
+
+              extensions = {
+                  "image/jpeg": ".jpg",
+                  "image/png": ".png",
+                  "image/webp": ".webp"
+              }
+
+              ext = extensions.get(content_type)
+              if not ext:
+                  raise ValueError("Unsupported image format")
+
+              image = folder / f"image_{i:02d}{ext}"
+              image.write_bytes(data)
+
+              clip = folder / f"clip_{i:02d}.mp4"
+
+              subprocess.run([
+                  "ffmpeg", "-y",
+                  "-loop", "1", "-i", str(image),
+                  "-t", str(duration),
+                  "-vf",
+                  "scale=1080:1920:force_original_aspect_ratio=increase,"
+                  "crop=1080:1920,fps=30,format=yuv420p",
+                  "-an", "-c:v", "libx264",
+                  "-preset", "ultrafast",
+                  "-pix_fmt", "yuv420p",
+                  str(clip)
+              ], check=True, capture_output=True)
+
+              clips.append(clip)
+
+          concat = folder / "concat.txt"
+          concat.write_text(
+              "".join(f"file '{p.resolve()}'\n" for p in clips)
+          )
+
+          subprocess.run([
+              "ffmpeg", "-y",
+              "-f", "concat", "-safe", "0",
+              "-i", str(concat),
+              "-c", "copy",
+              "-movflags", "+faststart",
+              "eko-cartoon.mp4"
+          ], check=True)
+          PY
+
+      - name: Upload video
+        uses: actions/upload-artifact@v4
+        with:
+          name: eko-cartoon-video
+          path: eko-cartoon.mp4
+          retention-days: 1
