@@ -91,9 +91,15 @@ jobs:
                   "ffmpeg", "-y",
                   "-loop", "1", "-i", str(image),
                   "-t", str(duration),
-                  "-vf",
-                  "scale=1080:1920:force_original_aspect_ratio=increase,"
-                  "crop=1080:1920,fps=30,format=yuv420p",
+                  
+"-vf",
+(
+    "scale=1080:1920:force_original_aspect_ratio=increase,"
+    "crop=1080:1920,"
+    "zoompan=z='min(zoom+0.0015,1.12)':d=90:s=1080x1920:fps=30,"
+    "format=yuv420p"
+),
+
                   "-an", "-c:v", "libx264",
                   "-preset", "ultrafast",
                   "-pix_fmt", "yuv420p",
